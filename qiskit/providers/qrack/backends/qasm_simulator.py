@@ -454,10 +454,6 @@ class QasmSimulator(BackendV2):
             self._sim.y(qubits[0])
         elif name == 'z':
             self._sim.z(qubits[0])
-        elif name == 'sx':
-            self._sim.mtrx([(1+1j)/2, (1-1j)/2, (1-1j)/2, (1+1j)/2], qubits[0])
-        elif name == 'sxdg':
-            self._sim.mtrx([(1-1j)/2, (1+1j)/2, (1+1j)/2, (1-1j)/2], qubits[0])
         elif name == 's':
             self._sim.s(qubits[0])
         elif name == 'sdg':
