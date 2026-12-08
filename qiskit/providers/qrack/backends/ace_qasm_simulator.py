@@ -85,8 +85,15 @@ class AceQasmSimulator(BackendV2):
         'long_range_columns': 2, # 3 columns per patch, with boundary
         'long_range_rows': 6, # Full wrap-around, 3 patches total
         'is_transpose': False,
-        'noise_model_infidelity': 0.5,
-        'noise_model_damping': 0.5,
+        # Deprecated, ignored: the noise model is now measured per coupler
+        # class (QrackAceBackend.create_noise_model); kept so existing
+        # option dictionaries remain valid.
+        'noise_model_infidelity': None,
+        'noise_model_damping': None,
+        # Scale of the measured seam-coupler channels (None: pyqrack's
+        # QrackAceBackend.NOISE_MODEL_STRENGTH, calibrated to ACE's average
+        # error in shallow random circuits; it rises slowly with depth).
+        'noise_model_strength': None,
         'is_torus': True,
         'use_crossbars': True,
         'patch_device_ids': [-1],
@@ -132,9 +139,9 @@ class AceQasmSimulator(BackendV2):
 
         self._number_of_qubits = self._options.get('n_qubits')
         self._sdrp  = self._options.get('sdrp', 0.0)
-        self._noise_model_infidelty = self._options.get('noise_model_infidelity')
-        self._noise_model_damping = self._options.get('noise_model_damping')
         self._is_error_detection = self._options.get('is_error_detection')
+        self._is_boundary_repetition_code = self._options.get('is_boundary_repetition_code')
+        self._noise_model_strength = self._options.get('noise_model_strength')
         self._coupling_map = self._options.get('coupling_map')
         self._noise_model = self._options.get('noise_model')
         self._target = None
@@ -145,22 +152,39 @@ class AceQasmSimulator(BackendV2):
         is_torus = self._options.get('is_torus')
         use_crossbars = self._options.get('use_crossbars')
 
+        # The noise model depends on is_error_detection and
+        # is_boundary_repetition_code, so the dummy must be built with the
+        # same values the real simulator will use.
         dummy = QrackAceBackend(
             self._number_of_qubits,
             long_range_columns=long_range_columns,
             long_range_rows=long_range_rows,
             is_torus=is_torus,
             use_crossbars=use_crossbars,
+            is_error_detection=self._is_error_detection,
+            is_boundary_repetition_code=self._is_boundary_repetition_code,
+            is_gpu=False,
         )
         if self._sdrp > 0.0:
             dummy.set_sdrp(self._sdrp)
         if self._coupling_map is None:
             self._coupling_map = dummy.get_logical_coupling_map()
         if self._noise_model is None:
-            self._noise_model = dummy.create_noise_model(
-                x=self._noise_model_infidelty,
-                y=self._noise_model_damping,
-            )
+            if self._noise_model_strength is None:
+                self._noise_model = dummy.create_noise_model()
+            else:
+                self._noise_model = dummy.create_noise_model(strength=self._noise_model_strength)
+        # Per-coupler, per-gate error rates for the transpiler Target, from
+        # the same measured channels as the noise model.
+        self._coupler_errors = {}
+        if hasattr(dummy, 'coupler_error'):
+            for a, b in self._coupling_map:
+                if a == b:
+                    continue
+                for gate in ('cx', 'cy', 'cz', 'swap', 'iswap'):
+                    self._coupler_errors[(a, b, gate)] = dummy.coupler_error(
+                        a, b, gate, strength=self._noise_model_strength
+                    )
         self._boundary_qb = {}
         self._bulk_sim_id = {}
         for q in range(self._number_of_qubits):
@@ -232,42 +256,28 @@ class AceQasmSimulator(BackendV2):
         # --- two-qubit gates: coupled pairs (includes boundary-crossing
         # pairs -- those are supported, via the noisy-coupler mechanism) ---
         coupling_map = self.get_logical_coupling_map()
-        b_keys = self._boundary_qb.keys()
-        fidelty = 1.0 - self._noise_model_infidelty
-        sdrp_fidelity = (1.0 - self._sdrp / 2.0)
-        damping = 1.0 - (self._noise_model_damping if self._is_error_detection else 1.0)
-        if coupling_map:
-            pair_props = {}
-            for a, b in coupling_map:
-                if (a == b):
-                    continue
-                p = None
-                if ((a in b_keys) or (b in b_keys)):
-                    a_set = self._boundary_qb.get(a, {self._bulk_sim_id.get(a, a)})
-                    b_set = self._boundary_qb.get(b, {self._bulk_sim_id.get(b, b)})
-                    d = len(a_set ^ b_set)
-                    if d > 0:
-                        t = len(a_set.union(b_set))
-                        u = d / t
-                        c = 1 - u
-                        f = 1 - (fidelty ** u) * (1.0 - (damping ** u)) * (sdrp_fidelity ** c)
-                        p = InstructionProperties(error=f)
-                if p is None:
-                    p = InstructionProperties()
-                pair_props[(a, b)] = p
-        else:
-            pair_props = {
-                (a, b): InstructionProperties()
-                for a in range(n)
-                for b in range(n)
-                if a != b
-            }
 
-        tgt.add_instruction(CXGate(), pair_props)
-        tgt.add_instruction(CYGate(), pair_props)
-        tgt.add_instruction(CZGate(), pair_props)
-        tgt.add_instruction(SwapGate(), pair_props)
-        tgt.add_instruction(iSwapGate(), pair_props)
+        def _pair_props(gate):
+            if not coupling_map:
+                return {
+                    (a, b): InstructionProperties()
+                    for a in range(n)
+                    for b in range(n)
+                    if a != b
+                }
+            props = {}
+            for a, b in coupling_map:
+                if a == b:
+                    continue
+                err = self._coupler_errors.get((a, b, gate), 0.0)
+                props[(a, b)] = InstructionProperties(error=err) if err > 0 else InstructionProperties()
+            return props
+
+        tgt.add_instruction(CXGate(), _pair_props('cx'))
+        tgt.add_instruction(CYGate(), _pair_props('cy'))
+        tgt.add_instruction(CZGate(), _pair_props('cz'))
+        tgt.add_instruction(SwapGate(), _pair_props('swap'))
+        tgt.add_instruction(iSwapGate(), _pair_props('iswap'))
 
         # --- measure / reset: all qubits ---
         tgt.add_instruction(Measure(), {(q,): InstructionProperties() for q in range(n)})
