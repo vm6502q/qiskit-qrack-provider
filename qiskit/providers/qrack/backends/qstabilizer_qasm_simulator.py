@@ -27,7 +27,8 @@ from qiskit.result.models import ExperimentResult, ExperimentResultData
 from qiskit.providers.options import Options
 from qiskit.transpiler import Target, InstructionProperties
 from qiskit.circuit.quantumcircuit import QuantumCircuit
-from qiskit.circuit import Clbit, Parameter
+from qiskit.circuit import Clbit, ClassicalRegister, Parameter, IfElseOp
+from qiskit.circuit.classical import expr, types
 
 from qiskit.circuit.library import (
     IGate, RZGate,
@@ -40,13 +41,128 @@ from qiskit.circuit.library import (
 from .qstabilizer_noise import create_noise_model, insert_rz_errors, T_ERROR_PROBABILITY, TDG_ERROR_PROBABILITY
 
 
-class QrackQasmQobjInstructionConditional:
-    def __init__(self, mask, val):
-        self.mask = mask
-        self.val = val
+# Control-flow ops other than if_else (and box, which is inlined) are not
+# supported yet; they get a clear error rather than "unrecognized operation".
+_UNSUPPORTED_CONTROL_FLOW = frozenset(
+    ("while_loop", "for_loop", "switch_case", "break_loop", "continue_loop")
+)
 
-    def to_dict(self):
-        return vars(self)
+
+def _uint_mask(ty):
+    return (1 << ty.width) - 1 if isinstance(ty, types.Uint) else None
+
+
+def _compile_expr(circuit, node, cmap):
+    """Compile a classical Expr into a closure of the outer classical memory
+    (an int, bit i = outer clbit i). Bool-typed nodes return bool; Uint-typed
+    nodes return a non-negative int masked to their width."""
+    if isinstance(node, expr.Value):
+        value = node.value
+        return lambda mem: value
+
+    if isinstance(node, expr.Var):
+        var = node.var
+        if isinstance(var, Clbit):
+            idx = cmap[circuit.find_bit(var).index]
+            return lambda mem: bool((mem >> idx) & 1)
+        if isinstance(var, ClassicalRegister):
+            idxs = [cmap[circuit.find_bit(b).index] for b in var]
+
+            def reg_value(mem):
+                v = 0
+                for i, idx in enumerate(idxs):
+                    v |= ((mem >> idx) & 1) << i
+                return v
+
+            return reg_value
+        raise QrackError(
+            "qstabilizer_qasm_simulator supports if_test conditions on clbits and "
+            "classical registers only, not standalone classical variables (%r)." % (var,)
+        )
+
+    if isinstance(node, expr.Index):
+        target = _compile_expr(circuit, node.target, cmap)
+        index = _compile_expr(circuit, node.index, cmap)
+        return lambda mem: bool((target(mem) >> index(mem)) & 1)
+
+    if isinstance(node, expr.Cast):
+        operand = _compile_expr(circuit, node.operand, cmap)
+        if isinstance(node.type, types.Bool):
+            return lambda mem: bool(operand(mem))
+        mask = _uint_mask(node.type)
+        if mask is not None:
+            return lambda mem: int(operand(mem)) & mask
+        raise QrackError("Unsupported cast target type in if_test condition: %r" % (node.type,))
+
+    if isinstance(node, expr.Unary):
+        operand = _compile_expr(circuit, node.operand, cmap)
+        op = node.op
+        if op == expr.Unary.Op.LOGIC_NOT:
+            return lambda mem: not operand(mem)
+        if op == expr.Unary.Op.BIT_NOT:
+            if isinstance(node.type, types.Bool):
+                return lambda mem: not operand(mem)
+            mask = _uint_mask(node.type)
+            return lambda mem: (~operand(mem)) & mask
+        raise QrackError("Unsupported unary operator in if_test condition: %s" % op.name)
+
+    if isinstance(node, expr.Binary):
+        left = _compile_expr(circuit, node.left, cmap)
+        right = _compile_expr(circuit, node.right, cmap)
+        Op = expr.Binary.Op
+        op = node.op
+        if op == Op.LOGIC_AND:
+            return lambda mem: bool(left(mem)) and bool(right(mem))
+        if op == Op.LOGIC_OR:
+            return lambda mem: bool(left(mem)) or bool(right(mem))
+        comparisons = {
+            Op.EQUAL: lambda a, b: a == b,
+            Op.NOT_EQUAL: lambda a, b: a != b,
+            Op.LESS: lambda a, b: a < b,
+            Op.LESS_EQUAL: lambda a, b: a <= b,
+            Op.GREATER: lambda a, b: a > b,
+            Op.GREATER_EQUAL: lambda a, b: a >= b,
+        }
+        if op in comparisons:
+            fn = comparisons[op]
+            return lambda mem: fn(int(left(mem)), int(right(mem)))
+        bitwise = {
+            Op.BIT_AND: lambda a, b: a & b,
+            Op.BIT_OR: lambda a, b: a | b,
+            Op.BIT_XOR: lambda a, b: a ^ b,
+            Op.SHIFT_LEFT: lambda a, b: a << b,
+            Op.SHIFT_RIGHT: lambda a, b: a >> b,
+        }
+        if op in bitwise:
+            fn = bitwise[op]
+            if isinstance(node.type, types.Bool):
+                return lambda mem: bool(fn(int(left(mem)), int(right(mem))))
+            mask = _uint_mask(node.type)
+            return lambda mem: fn(int(left(mem)), int(right(mem))) & mask
+        raise QrackError("Unsupported binary operator in if_test condition: %s" % op.name)
+
+    raise QrackError("Unsupported expression in if_test condition: %r" % (node,))
+
+
+def _compile_condition(circuit, condition, cmap):
+    """Compile an if_else (or legacy c_if) condition -- a (Clbit, value) or
+    (ClassicalRegister, value) tuple, or a Bool-typed classical Expr -- into a
+    predicate on the outer classical memory. Register values are
+    little-endian over the register's bits, as in Qiskit."""
+    if isinstance(condition, expr.Expr):
+        fn = _compile_expr(circuit, condition, cmap)
+        return lambda mem: bool(fn(mem))
+
+    target, value = condition
+    if isinstance(target, Clbit):
+        idx = cmap[circuit.find_bit(target).index]
+        want = int(bool(value))
+        return lambda mem: ((mem >> idx) & 1) == want
+    if isinstance(target, ClassicalRegister):
+        reg = _compile_expr(circuit, expr.Var(target, types.Uint(target.size)), cmap)
+        want = int(value)
+        return lambda mem: reg(mem) == want
+    raise QrackError("Unrecognized condition target: %r" % (target,))
 
 
 class QStabilizerQasmSimulator(BackendV2):
@@ -71,6 +187,7 @@ class QStabilizerQasmSimulator(BackendV2):
         "id", "rz", "t", "tdg",
         "h", "x", "y", "z", "s", "sdg", "sx", "sxdg",
         "cx", "cy", "cz", "swap", "iswap", "reset", "measure",
+        "if_else",
     ]
 
     max_circuits = None
@@ -172,6 +289,10 @@ class QStabilizerQasmSimulator(BackendV2):
         tgt.add_instruction(Measure(), {(q,): InstructionProperties() for q in range(n)})
         tgt.add_instruction(Reset(), {(q,): InstructionProperties() for q in range(n)})
 
+        # Classical control flow: if_test/if_else (nested, with or without an
+        # else branch; conditions on clbits, registers, or classical Exprs).
+        tgt.add_instruction(IfElseOp, name="if_else")
+
         self._target = tgt
         return self._target
 
@@ -220,41 +341,16 @@ class QStabilizerQasmSimulator(BackendV2):
         self._number_of_qubits = len(experiment.qubits)
         self._number_of_clbits = len(experiment.clbits)
 
-        instructions = []
-        for datum in experiment.data:
-            op = datum.operation
-            qubits = [experiment.find_bit(q).index for q in datum.qubits]
-            clbits = [experiment.find_bit(c).index for c in datum.clbits]
-
-            conditional = None
-            condition = getattr(op, "condition", None)
-            if condition is not None:
-                if isinstance(condition[0], Clbit):
-                    conditional = experiment.find_bit(condition[0]).index
-                else:
-                    creg_index = experiment.cregs.index(condition[0])
-                    size = experiment.cregs[creg_index].size
-                    offset = sum(len(experiment.cregs[i]) for i in range(creg_index))
-                    mask = ((1 << offset) - 1) ^ ((1 << (offset + size)) - 1)
-                    val = condition[1]
-                    conditional = (
-                        offset if size == 1
-                        else QrackQasmQobjInstructionConditional(mask, val)
-                    )
-
-            instructions.append({
-                "name": op.name,
-                "qubits": qubits,
-                "memory": clbits,
-                "conditional": conditional,
-                "params": list(op.params),
-            })
+        instructions = self._compile(
+            experiment, experiment.data,
+            list(range(self._number_of_qubits)),
+            list(range(self._number_of_clbits)),
+        )
 
         data = []
         for _ in range(self._shots):
             self._sim = QrackStabilizer(self._number_of_qubits)
             self._classical_memory = 0
-            self._classical_register = 0
             for op in instructions:
                 self._apply_op(op)
             data.append(bin(self._classical_memory)[2:].zfill(self._number_of_clbits))
@@ -273,25 +369,78 @@ class QStabilizerQasmSimulator(BackendV2):
                     "memory_slots": self._number_of_clbits},
         )
 
+    def _compile(self, circuit, data, qmap, cmap):
+        """Flatten `data` (instructions of `circuit`) into op dicts over the
+        OUTER circuit's qubit and clbit indices. qmap/cmap map `circuit`'s own
+        indices to outer ones; a control-flow block's qubits and clbits are
+        positional over its instruction's qubits and clbits, so recursion
+        just passes those down. if_else bodies are compiled once here and
+        branched on per shot, against that shot's classical memory."""
+        instructions = []
+        for datum in data:
+            op = datum.operation
+            name = op.name
+            qubits = [qmap[circuit.find_bit(q).index] for q in datum.qubits]
+            clbits = [cmap[circuit.find_bit(c).index] for c in datum.clbits]
+
+            if name == "if_else":
+                blocks = op.blocks
+                instructions.append({
+                    "name": "if_else",
+                    "predicate": _compile_condition(circuit, op.condition, cmap),
+                    "true_body": self._compile(blocks[0], blocks[0].data, qubits, clbits),
+                    "false_body": (
+                        self._compile(blocks[1], blocks[1].data, qubits, clbits)
+                        if len(blocks) > 1 and blocks[1] is not None else []
+                    ),
+                })
+                continue
+
+            if name == "box":
+                body = op.blocks[0]
+                instructions.extend(self._compile(body, body.data, qubits, clbits))
+                continue
+
+            if name in _UNSUPPORTED_CONTROL_FLOW:
+                raise QrackError(
+                    '%s supports if_test/if_else control flow, but not "%s".' % (self.name, name)
+                )
+
+            # Legacy c_if (Qiskit < 2.0 only; the attribute no longer exists
+            # on Qiskit 2.x instructions).
+            predicate = None
+            try:
+                condition = getattr(op, "condition", None)
+            except Exception:
+                condition = None
+            if condition is not None:
+                predicate = _compile_condition(circuit, condition, cmap)
+
+            instructions.append({
+                "name": name,
+                "qubits": qubits,
+                "memory": clbits,
+                "predicate": predicate,
+                "params": list(op.params),
+            })
+
+        return instructions
+
     def _apply_op(self, operation):
         name = operation["name"]
 
-        if name in ("id", "barrier"):
+        if name in ("id", "barrier", "delay"):
             return
 
-        conditional = operation.get("conditional")
-        if isinstance(conditional, int):
-            if not ((self._classical_register >> conditional) & 1):
-                return
-        elif conditional is not None:
-            mask = int(conditional.mask, 16)
-            if mask > 0:
-                value = self._classical_memory & mask
-                while (mask & 0x1) == 0:
-                    mask >>= 1
-                    value >>= 1
-                if value != int(conditional.val, 16):
-                    return
+        if name == "if_else":
+            taken = operation["predicate"](self._classical_memory)
+            for op in operation["true_body"] if taken else operation["false_body"]:
+                self._apply_op(op)
+            return
+
+        predicate = operation.get("predicate")
+        if predicate is not None and not predicate(self._classical_memory):
+            return
 
         qubits = operation["qubits"]
         params = operation["params"]
@@ -339,10 +488,7 @@ class QStabilizerQasmSimulator(BackendV2):
                 clbit = clbits[idx]
                 clmask = 1 << clbit
                 self._classical_memory = (
-                    (self._classical_memory & ~clmask) | (outcome << clbit)
-                )
-                self._classical_register = (
-                    (self._classical_register & ~clmask) | (outcome << clbit)
+                    (self._classical_memory & ~clmask) | (int(outcome) << clbit)
                 )
         else:
             raise QrackError(
