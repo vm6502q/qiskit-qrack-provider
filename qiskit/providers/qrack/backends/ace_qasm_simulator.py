@@ -472,7 +472,10 @@ class AceQasmSimulator(BackendV2):
                 self._classical_memory   = preamble_memory
                 self._classical_register = preamble_register
 
-            for op in instructions[boundary_start:]:
+            # Without a preamble (boundary_start <= 1, or noise > 0), every shot must start from the first
+            # instruction: starting at boundary_start dropped instruction 0 (e.g. H before a mid-circuit measure,
+            # or the first gate of every circuit when noise > 0).
+            for op in instructions[(boundary_start if preamble_sim is not None else 0):]:
                 self._apply_op(op)
 
             if not self._sample_measure and len(self._sample_qubits) > 0:

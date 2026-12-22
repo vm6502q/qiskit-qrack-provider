@@ -12,6 +12,11 @@
 
 from .qasm_simulator import QasmSimulator
 from .ace_qasm_simulator import AceQasmSimulator
+try:
+    # Needs a pyqrack release that has QrackShorSeamBackend.
+    from .shor_seam_qasm_simulator import ShorSeamQasmSimulator, size_bulk_qubits
+except ImportError:
+    ShorSeamQasmSimulator = None
 from .qstabilizer_qasm_simulator import QStabilizerQasmSimulator
 from .qrack_bridge_simulator import QrackBridgeSimulator
 from .qrack_bridge_gates import FSimGate, ISwapDgGate

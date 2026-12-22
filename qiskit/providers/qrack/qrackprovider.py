@@ -16,7 +16,7 @@
 
 from qiskit.providers.providerutils import filter_backends
 
-from .backends import QasmSimulator, AceQasmSimulator, QrackBridgeSimulator
+from .backends import QasmSimulator, AceQasmSimulator, QrackBridgeSimulator, ShorSeamQasmSimulator
 
 
 class QrackProvider:
@@ -31,6 +31,8 @@ class QrackProvider:
             AceQasmSimulator(provider=self),
             QrackBridgeSimulator(provider=self),
         ]
+        if ShorSeamQasmSimulator is not None:
+            self._backends.append(ShorSeamQasmSimulator(provider=self))
 
     def backends(self, name=None, filters=None, **kwargs):
         # pylint: disable=arguments-differ
