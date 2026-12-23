@@ -357,6 +357,14 @@ class AceQasmSimulator(BackendV2):
             if did > -1:
                sim.set_device(did)
 
+    def _new_sim(self, n_qubits, **options):
+        """Simulator for one circuit of n_qubits qubits (a hook for subclasses)"""
+        self._sim = QrackAceBackend(n_qubits, **options)
+        self._set_devices()
+        if self._sdrp > 0.0:
+            self._sim.set_sdrp(self._sdrp)
+        return self._sim
+
     def _run_experiment(self, experiment, **options):
         """Run a single QuantumCircuit and return an ExperimentResult."""
         start = time.time()
@@ -364,7 +372,8 @@ class AceQasmSimulator(BackendV2):
         if not isinstance(experiment, QuantumCircuit):
             raise QrackError('run_input must be a QuantumCircuit.')
 
-        self._number_of_qubits  = len(experiment.qubits)
+        # (Don't overwrite self._number_of_qubits: that is the size of the back end, for its target.)
+        n_qubits = len(experiment.qubits)
         self._number_of_clbits  = len(experiment.clbits)
 
         # --- Build instruction list using Qiskit v2 CircuitInstruction API ---
@@ -446,10 +455,7 @@ class AceQasmSimulator(BackendV2):
         preamble_sim      = None
 
         if boundary_start > 1:
-            self._sim = QrackAceBackend(self._number_of_qubits, **options)
-            self._set_devices()
-            if self._sdrp > 0.0:
-                self._sim.set_sdrp(self._sdrp)
+            self._sim = self._new_sim(n_qubits, **options)
             self._classical_memory   = 0
             self._classical_register = 0
             for op in instructions[:boundary_start]:
@@ -461,10 +467,7 @@ class AceQasmSimulator(BackendV2):
         # --- Shot loop ---
         for _ in range(shotLoopMax):
             if preamble_sim is None:
-                self._sim = QrackAceBackend(self._number_of_qubits, **options)
-                self._set_devices()
-                if self._sdrp > 0.0:
-                    self._sim.set_sdrp(self._sdrp)
+                self._sim = self._new_sim(n_qubits, **options)
                 self._classical_memory   = 0
                 self._classical_register = 0
             else:
@@ -498,10 +501,10 @@ class AceQasmSimulator(BackendV2):
         return ExperimentResult(
             shots=self._shots,
             success=True,
-            data=ExperimentResultData(counts=hex_counts, memory=self._data),
+            data=ExperimentResultData(counts=hex_counts, memory=['0x%x' % int(k, 2) for k in self._data]),
             status='DONE',
             header={'name': experiment.name,
-                    'n_qubits': self._number_of_qubits,
+                    'n_qubits': n_qubits,
                     'creg_sizes': [[r.name, r.size] for r in experiment.cregs],
                     'memory_slots': self._number_of_clbits},
         )

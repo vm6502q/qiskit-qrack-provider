@@ -40,6 +40,28 @@ def executor(circuit, shots=1000):
 
 Generally, you will need to adapt the above `executor` snippet to your particular purpose.
 
+## Coherent ACE patches
+
+`AceLiveQasmSimulator` splits a wide circuit into patches, like `AceQasmSimulator`, but entanglement between patches is carried coherently, on a budget of `max_bonds` qubits per patch. The simulation is exact, until a circuit needs more than that. The result header says so, if it does:
+
+```python
+from qiskit import QuantumCircuit, transpile
+from qiskit.providers.qrack import AceLiveQasmSimulator
+
+backend = AceLiveQasmSimulator(max_bonds=4)  # 40 qubits, in 2 patches of 20
+circuit = QuantumCircuit(40)
+circuit.h(0)
+for i in range(39):
+    circuit.cx(i, i + 1)
+circuit.measure_all()
+
+result = backend.run(transpile(circuit, backend), shots=1024).result()
+print(result.get_counts())
+print(result.results[0].header["truncations"])  # 0, if the seams caused no approximation
+```
+
+Couplers between patches consume the budget, so it helps to keep the qubits that interact most in the same patch, according to `backend.get_patches()`. The default needs up to 4 GiB of GPU memory. (Reduce `n_qubits` for less.)
+
 (Happy Qracking! You rock!)
 
 ----

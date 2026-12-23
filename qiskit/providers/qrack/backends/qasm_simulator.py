@@ -396,7 +396,7 @@ class QasmSimulator(BackendV2):
         return ExperimentResult(
             shots=self._shots,
             success=True,
-            data=ExperimentResultData(counts=hex_counts, memory=self._data),
+            data=ExperimentResultData(counts=hex_counts, memory=['0x%x' % int(k, 2) for k in self._data]),
             status='DONE',
             header={
                 'name': experiment.name,
