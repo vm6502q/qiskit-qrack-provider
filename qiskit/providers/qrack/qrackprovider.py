@@ -33,8 +33,6 @@ class QrackProvider:
             AceQasmSimulator(provider=self),
             QrackBridgeSimulator(provider=self),
         ]
-        if ShorSeamQasmSimulator is not None:
-            self._backends.append(ShorSeamQasmSimulator(provider=self))
         if AceLiveQasmSimulator is not None:
             self._backends.append(AceLiveQasmSimulator(provider=self))
 
