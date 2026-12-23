@@ -17,7 +17,7 @@
 from qiskit.providers.providerutils import filter_backends
 
 from .backends import (
-    QasmSimulator, AceQasmSimulator, AceLiveQasmSimulator, QrackBridgeSimulator, ShorSeamQasmSimulator
+    QasmSimulator, AceQasmSimulator, AceLiveQasmSimulator, QrackBridgeSimulator
 )
 
 
