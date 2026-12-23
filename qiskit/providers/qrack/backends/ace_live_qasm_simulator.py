@@ -187,14 +187,17 @@ class AceLiveQasmSimulator(AceQasmSimulator):
         ):
             tgt.add_instruction(g, {(q,): InstructionProperties() for q in range(n)})
 
-        pairs = self._coupling_map or [(a, b) for a in range(n) for b in range(n)]
-        pairs = sorted({(a, b) for a, b in pairs if a != b})
-        if pairs:
+        # Without a coupling map, these are "global" instructions, (with None for properties,) instead of a list of all
+        # pairs. Otherwise, the transpiler sees every layout as equally good, and shuffles qubits between patches.
+        props = None
+        if self._coupling_map:
+            props = {(a, b): InstructionProperties() for a, b in sorted(set(self._coupling_map)) if a != b}
+        if n > 1:
             for g in (
                 CXGate(), CYGate(), CZGate(), CHGate(), SwapGate(), iSwapGate(),
                 CPhaseGate(theta), CRXGate(theta), CRYGate(theta), CRZGate(theta), RZZGate(theta),
             ):
-                tgt.add_instruction(g, {p: InstructionProperties() for p in pairs})
+                tgt.add_instruction(g, props)
 
         self._target = tgt
         return tgt

@@ -110,6 +110,18 @@ def test_transpile_keeps_native_diagonal_gates():
     assert ops["cp"] == 15 and "cx" not in ops
 
 
+@pytest.mark.parametrize("level", range(4))
+def test_transpile_keeps_qubits_in_their_patches(level):
+    be = small()
+    for seed in range(5):
+        qc = QuantumCircuit(6)
+        for a, b in ((0, 1), (3, 4), (1, 2), (4, 5), (2, 3)):
+            qc.u(0.3 + seed, 0.2, 0.1, a)
+            qc.append(CXGate() if seed % 2 else iSwapGate(), [a, b])
+        t = transpile(qc, be, optimization_level=level, seed_transpiler=seed)
+        assert t.layout is None or t.layout.initial_index_layout(filter_ancillas=True) == list(range(6))
+
+
 def test_ghz_across_many_crossings():
     # In this order, the circuit crosses the seam 11 times, but it only ever needs 1 bond.
     n = 24
