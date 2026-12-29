@@ -1,0 +1,112 @@
+# This code is licensed under the Apache License, Version 2.0. You may
+# obtain a copy of this license in the LICENSE.txt file in the root directory
+# of this source tree or at http://www.apache.org/licenses/LICENSE-2.0.
+
+import random
+import unittest
+
+import numpy as np
+from qiskit import QuantumCircuit, transpile
+from qiskit.quantum_info import Statevector
+
+from qiskit.providers.qrack import QrackBridgeQuadSimulator, QrackProvider
+from qiskit.providers.qrack.qrackerror import QrackError
+
+
+def random_circuit(n, depth, seed):
+    r = random.Random(seed)
+    qc = QuantumCircuit(n, n)
+    for _ in range(depth):
+        for q in range(n):
+            qc.u(r.uniform(-3, 3), r.uniform(-3, 3), r.uniform(-3, 3), q)
+        o = r.sample(range(n), n)
+        for a, b in zip(o[::2], o[1::2]):
+            g = r.randrange(7)
+            if g < 2:
+                qc.cz(a, b)
+            if g == 0:
+                qc.swap(a, b)
+            elif g == 1:
+                qc.iswap(a, b)
+            elif g == 2:
+                qc.rzz(r.uniform(-3, 3), a, b)
+            elif g == 3:
+                qc.cx(a, b, ctrl_state=0)
+            elif g == 4:
+                qc.cy(a, b)
+            elif g == 5:
+                qc.cswap(a, b, r.choice([q for q in range(n) if q not in (a, b)]))
+            else:
+                qc.swap(a, b)
+    return qc
+
+
+class TestQrackBridgeQuadSimulator(unittest.TestCase):
+    def backend(self, **kw):
+        return QrackBridgeQuadSimulator(is_gpu=False, seed=7, **{"n_qubits": 8, "max_bonds": 6, "patch_qubits": 20, **kw})
+
+    def test_default_size(self):
+        b = QrackBridgeQuadSimulator()
+        self.assertEqual(b.num_qubits, 80)
+        self.assertEqual([len(p) for p in b.partition], [20] * 4)
+        b.set_options(max_bonds=3)
+        self.assertEqual(b.num_qubits, 88)
+        with self.assertRaises(QrackError):
+            QrackBridgeQuadSimulator(n_qubits=81)
+
+    def test_provider(self):
+        self.assertIn("qrack_bridge_quad_simulator", [b.name for b in QrackProvider().backends()])
+
+    def test_mapped_distribution(self):
+        shots, n = 20000, 8
+        for seed in range(6):
+            for wrap in (True, False):
+                qc = random_circuit(n, 4, seed)
+                p = Statevector(qc).probabilities()
+                qc.measure(range(n), range(n))
+                b = self.backend(wrap=wrap)
+                result = b.run(transpile(qc, b, optimization_level=1) if seed % 2 else qc, shots=shots).result()
+                self.assertEqual(result.results[0].metadata["truncations"], 0)
+                e = np.zeros(1 << n)
+                for k, v in result.get_counts().items():
+                    e[int(k, 2)] = v / shots
+                self.assertLess(e[p < 1e-7].sum(), 1e-3)
+                on = p >= 1e-7
+                self.assertLess(np.sum((e - p)[on] ** 2 / p[on]) * shots / (1 << n), 1.6)
+
+    def test_measured_subset_and_registers(self):
+        qc = QuantumCircuit(8, 3)
+        qc.x(5)
+        qc.swap(5, 0)
+        qc.cx(0, 7)
+        qc.measure(7, 2)
+        qc.measure(0, 0)
+        self.assertEqual(self.backend().run(qc, shots=10).result().get_counts(), {"101": 10})
+
+    def test_mid_circuit_measurement(self):
+        qc = QuantumCircuit(8, 2)
+        qc.h(0)
+        qc.measure(0, 0)
+        qc.cx(0, 7)
+        qc.measure(7, 1)
+        self.assertLessEqual(set(self.backend().run(qc, shots=40).result().get_counts()), {"00", "11"})
+
+    def test_mapping_saves_fidelity(self):
+        # Neighbors on a line, scattered over the patches
+        n, order = 16, random.Random(3).sample(range(16), 16)
+        r, qc = random.Random(4), QuantumCircuit(16)
+        for d in range(6):
+            for q in range(n):
+                qc.u(r.uniform(-3, 3), r.uniform(-3, 3), r.uniform(-3, 3), q)
+            for i in range(d % 2, n - 1, 2):
+                qc.cz(order[i], order[i + 1])
+        f = [
+            self.backend(n_qubits=n, max_bonds=2, auto_map=m).run(qc, shots=0).result().results[0]
+            .metadata["fidelity_estimate"] for m in (True, False)
+        ]
+        self.assertGreater(f[0], 0.99)
+        self.assertLess(f[1], 0.8)
+
+
+if __name__ == "__main__":
+    unittest.main()

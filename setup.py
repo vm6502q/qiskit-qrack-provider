@@ -11,7 +11,7 @@ requirements = [
 ]
 
 # Handle version.
-VERSION = "1.27.1"
+VERSION = "1.28.0"
 
 # Read long description from README.
 README_PATH = os.path.join(os.path.abspath(os.path.dirname(__file__)),

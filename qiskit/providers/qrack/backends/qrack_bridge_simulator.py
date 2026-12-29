@@ -64,12 +64,12 @@ class QrackBridgeSimulator(BackendV2):
         "shots": 1024,
         "memory": False,
         # topology (changing these rebuilds the Target)
-        "n_qubits": 32,
-        "patches": 2,
-        "wrap": False,
+        "n_qubits": 80,
+        "patches":4,
+        "wrap": True,
         "bridge_error": 1e-3,  # Target error per cut a bridged coupler crosses (layout heuristic only)
         # QrackBridge
-        "max_bonds": 6,
+        "max_bonds": 4,
         "truncation": "greedy",
         "lazy_bonds": 0,
         "max_patch_qubits": None,
@@ -246,6 +246,10 @@ class QrackBridgeSimulator(BackendV2):
             header={},
         )
 
+    def _run_circuit(self, bridge, circ, opts, shots):
+        """Returns one bit string per shot, and any extra metadata."""
+        return bridge.run_qiskit_circuit(circ, shots=shots), {}
+
     def _run_experiment(self, circ, opts, k):
         start = time.time()
         if circ.num_qubits > opts["n_qubits"]:
@@ -256,7 +260,7 @@ class QrackBridgeSimulator(BackendV2):
         shots = int(opts["shots"])
         bridge = self._make_bridge(opts, k)
         try:
-            samples = bridge.run_qiskit_circuit(circ, shots=shots)
+            samples, stats = self._run_circuit(bridge, circ, opts, shots)
         except RuntimeError as e:
             raise QrackError(str(e)) from e
 
@@ -292,5 +296,6 @@ class QrackBridgeSimulator(BackendV2):
                 "peak_bonds": bridge.peak_bonds,
                 "peak_patch_qubits": bridge.peak_patch_qubits,
                 "bond": bridge.bond,
+                **stats,
             },
         )
