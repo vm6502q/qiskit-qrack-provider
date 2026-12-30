@@ -68,12 +68,11 @@ class QrackBridgeQuadSimulator(QrackBridgeSimulator):
     lets truncation look ahead, but patches get as wide as if they had that many more bonds, all of the time, and more
     bonds are then usually the better choice.
 
-    seam_code="four" ([[4,1,2]]) or "steane" ([[7,1,3]]) makes the interface between patches one error-corrected logical
-    qubit on each side of each seam: see qrack_bridge_seam_code.py. All couplers between patches act on those, and
-    syndromes are measured and corrected after each one, unless seam_correct=False. It is experimental, and off by
-    default: it takes 7 ("four") or 13 ("steane") qubits of each patch on the torus, and the code's own entanglement
-    takes up bonds. In random circuit sampling tests, truncation never triggered a syndrome, and fidelity was lower than
-    without the code.
+    seam_code="four" ([[4,1,2]]), "steane" ([[7,1,3]]) or "shor" (9-qubit) makes the interface between patches one
+    error-corrected logical qubit on each side of each seam: see qrack_bridge_seam_code.py. All couplers between patches
+    act on those, and syndromes are measured and corrected after each one, unless seam_correct=False. It is experimental,
+    and off by default: it takes 7 ("four"), 13 ("steane") or 9 ("shor") qubits of each patch on the torus, and the code's
+    own entanglement takes up bonds.
     """
 
     DEFAULT_OPTIONS = {
