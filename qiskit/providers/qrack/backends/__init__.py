@@ -19,7 +19,6 @@ except ImportError:
     AceLiveQasmSimulator = None
 from .qstabilizer_qasm_simulator import QStabilizerQasmSimulator
 from .qrack_bridge_simulator import QrackBridgeSimulator
-from .qrack_bridge_quad_simulator import QrackBridgeQuadSimulator
 from .qrack_bridge_gates import FSimGate, ISwapDgGate
 from .qrack_bridge_transpiler import (
     QrackBridgeUnroll,
