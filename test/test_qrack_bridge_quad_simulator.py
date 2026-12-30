@@ -54,6 +54,16 @@ class TestQrackBridgeQuadSimulator(unittest.TestCase):
         with self.assertRaises(QrackError):
             QrackBridgeQuadSimulator(n_qubits=81)
 
+    def test_lazy_bonds_and_fit(self):
+        self.assertEqual(QrackBridgeQuadSimulator(lazy_bonds=1).num_qubits, 72)
+        qc = random_circuit(16, 6, 2)
+        f = [
+            self.backend(n_qubits=16, max_bonds=2, lazy_bonds=2, wrap=False, fit_sweeps=s).run(qc, shots=0).result()
+            .results[0].metadata["fidelity_estimate"] for s in (0, 4)
+        ]
+        self.assertGreater(f[1], 0)
+        self.assertLessEqual(f[1], 1)
+
     def test_provider(self):
         self.assertIn("qrack_bridge_quad_simulator", [b.name for b in QrackProvider().backends()])
 

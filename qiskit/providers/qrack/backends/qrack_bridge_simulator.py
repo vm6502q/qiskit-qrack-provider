@@ -72,6 +72,7 @@ class QrackBridgeSimulator(BackendV2):
         "max_bonds": 6,
         "truncation": "greedy",
         "lazy_bonds": 0,
+        "fit_sweeps": 0,  # refit patches after truncation (needs PyQrack with fit_sweeps)
         "max_patch_qubits": None,
         "seed": None,  # experiment k of a job uses seed + k
         "is_tensor_network": True,
@@ -225,6 +226,7 @@ class QrackBridgeSimulator(BackendV2):
             patches=opts["patches"],
             wrap=opts["wrap"],
             lazy_bonds=opts["lazy_bonds"],
+            **({"fit_sweeps": opts["fit_sweeps"]} if opts["fit_sweeps"] else {}),
             max_patch_qubits=opts["max_patch_qubits"],
             **{f: opts[f] for f in _ENGINE_OPTIONS},
         )

@@ -64,6 +64,10 @@ class QrackBridgeQuadSimulator(QrackBridgeSimulator):
     circuit's own qubits, whichever patches
     they ran in. Circuits with mid-circuit measurement or classical control run unmapped.
 
+    fit_sweeps=4 refits the patches after truncating 2 or more cuts at once, for a small gain in fidelity. lazy_bonds
+    lets truncation look ahead, but patches get as wide as if they had that many more bonds, all of the time, and more
+    bonds are then usually the better choice.
+
     seam_code="four" ([[4,1,2]]) or "steane" ([[7,1,3]]) makes the interface between patches one error-corrected logical
     qubit on each side of each seam: see qrack_bridge_seam_code.py. All couplers between patches act on those, and
     syndromes are measured and corrected after each one, unless seam_correct=False. It is experimental, and off by
@@ -94,7 +98,7 @@ class QrackBridgeQuadSimulator(QrackBridgeSimulator):
         o = self._options
         if o.seam_code is not None and o.seam_code not in SEAM_CODES:
             raise QrackError("seam_code must be None or one of: %s." % ", ".join(SEAM_CODES))
-        room = o.patch_qubits - 2 * o.max_bonds - self._seam_overhead(o)
+        room = o.patch_qubits - 2 * (o.max_bonds + o.lazy_bonds) - self._seam_overhead(o)
         if room < (1 if o.seam_code is None else 2):
             raise QrackError("patch_qubits is too few for max_bonds (and seam_code).")
         if o.n_qubits is None:
@@ -117,7 +121,7 @@ class QrackBridgeQuadSimulator(QrackBridgeSimulator):
         return super()._make_bridge({**opts, "n_qubits": opts["patches"] * width}, k)
 
     def set_options(self, **fields):
-        if any(f in fields for f in ("patch_qubits", "max_bonds", "seam_code")) and "n_qubits" not in fields:
+        if any(f in fields for f in ("patch_qubits", "max_bonds", "lazy_bonds", "seam_code")) and "n_qubits" not in fields:
             fields["n_qubits"] = None  # resize to fit
         super().set_options(**fields)
 
@@ -131,6 +135,8 @@ class QrackBridgeQuadSimulator(QrackBridgeSimulator):
         return self._target
 
     def run(self, run_input, **options):
+        if options.get("lazy_bonds", 0) > self._options.lazy_bonds:
+            raise QrackError("Raise lazy_bonds with set_options(), so that the patches can be resized; not in run().")
         if options.get("max_bonds", 0) > self._options.max_bonds:
             raise QrackError("Raise max_bonds with set_options(), so that the patches can be resized; not in run().")
         if "patch_qubits" in options:
