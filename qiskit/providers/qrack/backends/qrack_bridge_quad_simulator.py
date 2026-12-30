@@ -71,7 +71,7 @@ class QrackBridgeQuadSimulator(QrackBridgeSimulator):
     seam_code="four" ([[4,1,2]]), "steane" ([[7,1,3]]) or "shor" (9-qubit) makes the interface between patches one
     error-corrected logical qubit on each side of each seam: see qrack_bridge_seam_code.py. All couplers between patches
     act on those, and syndromes are measured and corrected after each one, unless seam_correct=False. It is experimental,
-    and off by default: it takes 7 ("four"), 13 ("steane") or 9 ("shor") qubits of each patch on the torus, and the code's
+    and off by default: it takes 7 ("four"), 13 ("steane") or 17 ("shor") qubits of each patch on the torus, and the code's
     own entanglement takes up bonds.
     """
 
@@ -84,7 +84,7 @@ class QrackBridgeQuadSimulator(QrackBridgeSimulator):
         "wrap": True,
         "auto_map": True,
         "map_restarts": 32,
-        "seam_code": None,  # or "four" or "steane"
+        "seam_code": None,  # or "four", "steane" or "shor"
         "seam_correct": True,
     }
 

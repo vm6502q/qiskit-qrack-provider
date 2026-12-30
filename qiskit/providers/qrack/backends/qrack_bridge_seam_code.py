@@ -36,9 +36,12 @@ SEAM_CODES = {
         "z_checks": ((3, 4, 5, 6), (1, 2, 5, 6), (0, 2, 4, 6)),
         "fold": ((1, 0), (2, 0), (0, 1), (0, 2)),
     },
+    # Shor [[9,1,3]]: corrects 2 located errors, or any 1. Qubits (0, 1, 2), (3, 4, 5), (6, 7, 8) are the triples.
+    # (X_L = X0 X1 X2 and Z_L = Z0 Z3 Z6, so |0_L> is reached from |0...0> by X checks alone, as for the other codes.)
     "shor": {
-        "n": 9, "guests": (8,), "x_checks": ((0, 3, 6), (1, 4, 7), (2, 5, 8)), "z_checks": ((0, 1, 2), (3, 4, 5), (6, 7, 8)),
-        "fold": ((7, 8), (4, 5), (2, 1), (6, 7), (3, 4), (0, 1), (6, 3), (0, 3)),
+        "n": 9, "guests": (7, 8), "x_checks": ((0, 1, 2, 3, 4, 5), (3, 4, 5, 6, 7, 8)),
+        "z_checks": ((0, 1), (1, 2), (3, 4), (4, 5), (6, 7), (7, 8)),
+        "fold": ((3, 0), (6, 0), (0, 1), (0, 2)),
     },
 }
 

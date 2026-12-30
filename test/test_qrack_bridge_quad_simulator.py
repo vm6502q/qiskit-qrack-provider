@@ -114,6 +114,45 @@ class TestQrackBridgeQuadSimulator(unittest.TestCase):
             for basis in (Pauli.PauliX, Pauli.PauliZ):
                 self.assertAlmostEqual(coded.pauli_expectation([0, 3], [basis] * 2), 1, places=3)
 
+    def test_seam_codes_are_valid(self):
+        from qiskit.providers.qrack.backends.qrack_bridge_seam_code import SEAM_CODES
+        for name, c in SEAM_CODES.items():
+            with self.subTest(code=name):
+                # Stabilizers commute, and leave 1 logical qubit. (No code here has redundant checks.)
+                for x in c["x_checks"]:
+                    for z in c["z_checks"]:
+                        self.assertEqual(len(set(x) & set(z)) % 2, 0)
+                self.assertEqual(c["n"] - len(c["x_checks"]) - len(c["z_checks"]), 1)
+                # The fold stays in the block's own patch, and the operators that it takes to Z0 and X0 are logical.
+                x, z = {0}, {0}
+                for control, target in c["fold"][::-1]:
+                    self.assertFalse({control, target} & set(c["guests"]))
+                    x ^= {target} if control in x else set()
+                    z ^= {control} if target in z else set()
+                self.assertTrue(all(len(x & set(s)) % 2 == 0 for s in c["z_checks"]))
+                self.assertTrue(all(len(z & set(s)) % 2 == 0 for s in c["x_checks"]))
+
+    def test_all_seam_codes_correct_guests(self):
+        from itertools import product
+        from pyqrack import Pauli, QrackBridge
+        from qiskit.circuit.library import CXGate, HGate
+        from qiskit.providers.qrack.backends.qrack_bridge_seam_code import SEAM_CODES, SeamCodedBridge
+        for name, c in SEAM_CODES.items():
+            for damage in product("mxyz", repeat=len(c["guests"])):
+                with self.subTest(code=name, damage=damage):
+                    width = 2 + SeamCodedBridge.overhead(name, 2, False)
+                    bridge = QrackBridge(2 * width, max_bonds=8, patches=2, seed=5, is_gpu=False)
+                    coded = SeamCodedBridge(bridge, [range(0, 2), range(2, 4)], width, 2, False, name)
+                    coded.apply(HGate(), [0])
+                    coded.apply(CXGate(), [0, 3])
+                    self.assertEqual(coded.corrections, 0)
+                    for block in coded.blocks.values():
+                        for g, d in zip(c["guests"], damage):
+                            getattr(bridge, d)(block[g])
+                    coded.correct(0, 1)
+                    for basis in (Pauli.PauliX, Pauli.PauliZ):
+                        self.assertAlmostEqual(coded.pauli_expectation([0, 3], [basis] * 2), 1, places=3)
+
     def test_measured_subset_and_registers(self):
         qc = QuantumCircuit(8, 3)
         qc.x(5)
